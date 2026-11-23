@@ -217,6 +217,12 @@ const fs = Deno;//require("fs");
 					assert(self instanceof Array);
 					return self.map((v,i,a)=>functionCall(mapFunc,[v,i,a]))
 				},
+				forEach(self:Array,mapFunc):self{//same as Array.map but saved memory space, not needing to make a new array 
+					assert(self instanceof Array);
+					let lastValue
+					self.forEach((v,i,a)=>functionCall(mapFunc,[v,i,a]));
+					return self;
+				},
 				reduce(self:Array,start,foo){
 					assert(self instanceof Array);
 					let innerFunction = arguments.length>2?foo:start;
@@ -253,6 +259,7 @@ const fs = Deno;//require("fs");
 			const defaultFunctions_Array = {
 				"="():Array{return defualtFunctionsInternal.map(this,...arguments)},
 				">"():Value{return defualtFunctionsInternal.reduce(this,...arguments)},
+				"<"():Value{return defualtFunctionsInternal.forEach(this,...arguments)},
 				"||":{get(self):Value{return self.length}},//length
 				...commonDefaultProperties,
 			};
@@ -297,7 +304,7 @@ const fs = Deno;//require("fs");
 				Index|
 				Value_Javascript
 			;
-			type PropertyRef<isReturnable=true|false> = PropertyRef & {isReturnable};
+			type PropertyRef<isReturnable=true|false> = PropertyRef & {isReturnable};//refer to the class
 			type Value_Javascript = Any & (
 				Number|
 				String|
@@ -743,7 +750,12 @@ const fs = Deno;//require("fs");
 									if(value_for_owner instanceof PropertyRef){
 										ownerScopeObject = value_for_owner.parent;
 										function checkNamespace(namespace){
-											if(namespace.variables == ownerScopeObject)return namespace;
+											let parent:Object = match(namespace.variables,[
+												[v=>v instanceof ObjectValue,()=>namespace.variables.properties],
+												[v=>v instanceof Array,()=>namespace.variables],
+												[v=>v.constructor == Object,()=>namespace.variables],
+											]);
+											if(parent == ownerScopeObject)return namespace;
 											if(!!namespace.parent)return checkNamespace(namespace.parent)
 											return null;
 										}
@@ -753,7 +765,7 @@ const fs = Deno;//require("fs");
 										}
 									}else {
 										if(exp.args[1])
-											exp.args[1].wordSymbol.throwError("return",`expected value belonging to a parent scope. got:'${value_for_owner}'`,e=>Error(e))
+											exp.args[1].wordSymbol.throwError("return",`Value missing parent. Expected value belonging to a parent scope. got:'${value_for_owner}'`,e=>Error(e))
 									}
 									throw new Break({
 										returnValue,
@@ -772,6 +784,7 @@ const fs = Deno;//require("fs");
 											if(exp.args[1]){
 												let name:Name = evalCode.getName(exp.args[1],context);
 												if(["##","#"].includes(exp.wordSymbol.word)){
+													assume(context.functionInstance,"should be garrentied by static parser. All `#`/`##` are inside functions")
 													let propertyData:PropertyDataInternal = try_getPropertyData(context.functionInstance,name);
 													assert(!!propertyData)
 													propertyData.set(value);
@@ -785,7 +798,8 @@ const fs = Deno;//require("fs");
 									]
 								],
 								...[//numeric and logical operators:
-									["%%%",()=>numericOperator((x,y)=>((x)%y+y)%y)],//positive modulo
+									["%",()=>numericOperator((x,y)=>((x)%y+y)%y)],//positive modulo
+									["%%%",()=>numericOperator((x,y)=>x%y)],//normal modulo; positive or negative modulo
 									["%%",()=>numericOperator((x,y)=>!exp.args[1]?Math.log(x):Math.log2(x)/Math.log2(y))],//log
 									[
 										word=>exp.afix == Expression.AfixType.infix &&
@@ -1040,11 +1054,11 @@ const fs = Deno;//require("fs");
 			destructureObject(parameter_exp:Expression,argument_exp?:Expression,context):Object&Map<Name,Option<Value>>{
 				return destructureObject_internal(parameter_exp,argument_exp,context);
 			},
-			destructureClassParameters(parameter_exps:Expression[],args:Value[]|ObjectValue,context):DestructureData{// `a#b#c` in `/a#b#c:...`
+			UNUSED_destructureClassParameters(parameter_exps:Expression[],args:Value[]|ObjectValue,context):DestructureData{// `a#b#c` in `/a#b#c:...`
 				const isClass = true;
-				return evalCode.destructureFunction(parameter_exps,args,context,isClass);
+				return evalCode.UNUSED_destructureFunction(parameter_exps,args,context,isClass);
 			},
-			destructureFunction(parameter_exps:Expression[],args:Value[]|ObjectValue,context,isClass:bool = false):DestructureData{
+			UNUSED_destructureFunction(parameter_exps:Expression[],args:Value[]|ObjectValue,context,isClass:bool = false):DestructureData{
 				todo("obsilete, switch to the assignment code")
 				type DestructureData = {parameters:Object&Map<Name,Option<Value>>,nextIndex:Index<args>};
 				let parameters:Map<Name,Option<Value>> = {};
@@ -1336,7 +1350,10 @@ const fs = Deno;//require("fs");
 						parent instanceof PropertyRef?parent.variables:
 						parent instanceof Array?parent:
 						typeof parent == "object"?parent:
-						todo("throw an error or change parameter types in this case. Case comes up when getting properties on a number or string"),
+						todo(
+							"throw an error or change parameter types in this case. Case comes up when getting properties on a number or string"
+							+"TODO: fix `[].||=2` bug. it causes assigning to an objectValue itself objectValue[\"||\"] which is a bug and may be unsafe."
+						),
 					parentValueObject:parent,
 					name,
 					value,
@@ -1624,7 +1641,7 @@ function compile(text,throwError,fileName="main file"){
 		parseAST(abstractSyntaxTree);//:mutates rootPattern
 		let {value,valueInternal} = runAST(abstractSyntaxTree);
 		//assert(abstractSyntaxTree == rootPattern);
-		if(0)console.error(printTree(abstractSyntaxTree));
+		if(0)console.error(printTree(abstractSyntaxTree));//prints syntax tree
 		console.error(valueInternal);
 		return value;
 	}

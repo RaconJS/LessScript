@@ -1,5 +1,5 @@
-js:\#;
-layers:[update:[] physics:[] draw:[]]
-j:2
-runStep:\layers.<...
-\layers.js¬,
+\[# #]¬(1 2 3)//[1 2]
+/*findFirst:\#a.=\if #>2=>#??#
+\[# # # #]
+findFirst([1;2;5;3];\a>2)
+2*/

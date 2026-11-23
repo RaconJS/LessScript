@@ -1,3 +1,7 @@
+//settings
+const settings = {
+	IS_ALLOW_MULTI_EXPRESSIONS:true,//allows `a:2 b:3` instead of `a:2;b:3`
+};
 export function parseIntoOperatorSyntaxTree_function(
 	{
 		todo,
@@ -87,6 +91,7 @@ export function parseIntoOperatorSyntaxTree_function(
 		}
 		const operatorProceedence = //:Object & Map(string->{prefix:OperatorData?,infix:OperatorData?,postfix:OperatorData?})
 			//optionalArg:[is_left_arg_optional:bool,is_right_arg_optional:bool];
+			//onlyConsumesLabel:bool ; for '#' with '#{...}', '#label', or '#$...'
 			intoOperatorProceedence([//:{[string]:OperatorData}[] ; note: '\x00's are ignored to allow for duplicate entries with the same preceedence
 				{
 					"..."     :{afix:OperatorData.AfixType.nofix},
@@ -108,14 +113,14 @@ export function parseIntoOperatorSyntaxTree_function(
 				},
 				{//consumes a key_exp
 					"$"       :{afix:OperatorData.AfixType.prefix},
-					"#"       :{afix:OperatorData.AfixType.prefix,optionalArg:[0,1]},
-					"#@"      :{afix:OperatorData.AfixType.prefix},
-					"#?"      :{afix:OperatorData.AfixType.prefix},
-					"#!"      :{afix:OperatorData.AfixType.prefix},
-					"#."      :{afix:OperatorData.AfixType.prefix},
-					"#/"      :{afix:OperatorData.AfixType.prefix},
-					"#\\"     :{afix:OperatorData.AfixType.prefix},
-					"#.."     :{afix:OperatorData.AfixType.prefix},
+					"#"       :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
+					"#@"      :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
+					"#?"      :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
+					"#!"      :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
+					"#."      :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
+					"#/"      :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
+					"#\\"     :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
+					"#.."     :{afix:OperatorData.AfixType.prefix,onlyConsumesLabel:true},
 				},
 				{
 					"."       :{afix:OperatorData.AfixType.infix,optionalArg:[1,0]},
@@ -425,8 +430,8 @@ export function parseIntoOperatorSyntaxTree_function(
 					return !(
 						!hasArg(words[i-1]) ||
 						isBracket && words[i-1]?.subtype == SyntaxTree.subtype.operator ||
-						words[i-1].type == SyntaxTree.type.operator
-						&& exps[exps.length-1].afix & SyntaxTree.AfixType.operatorWithRightArg
+						words[i-1].type == SyntaxTree.type.operator &&
+							exps[exps.length-1].afix & SyntaxTree.AfixType.operatorWithRightArg
 					);
 				}
 				generate_exp_objects:for (; i < words.length && (word=words[i]) && word.word!=";";i++){
@@ -488,7 +493,7 @@ export function parseIntoOperatorSyntaxTree_function(
 								assert(operatorData,`'${exps}'`);
 								//note: ':' and '=' does not need a right argument; 
 							}
-							else get_afix:{
+							else get_afix:{//for every other operator
 								if(num == 1){
 									operatorData = possibleAfixes.infix ?? possibleAfixes.prefix ?? possibleAfixes.postfix ?? possibleAfixes.nofix;
 									assert(!!operatorData);
@@ -503,7 +508,9 @@ export function parseIntoOperatorSyntaxTree_function(
 											operatorProceedence[words[i+1]].postfix || operatorProceedence[words[i+1]].infix
 										)
 										|| !operatorProceedence[words[i+1]].prefix && !operatorProceedence[words[i+1]].nofix &&
-										operatorProceedence[words[i+1]].infix//assert: words[i+1] must have left arg afix other than infix so we cannot
+											operatorProceedence[words[i+1]].infix//assert: words[i+1] must have left arg afix other than infix so we cannot
+										|| possibleAfixes.prefix?.onlyConsumesLabel && !operatorProceedence[words[i+1]].nofix//allow `#$$` but disallow prefix with`# #`
+
 										//ignores the nofix case here, nofix is userally for `(*)`
 
 										//operatorProceedence[words[i+1]].infix &&
@@ -547,7 +554,7 @@ export function parseIntoOperatorSyntaxTree_function(
 								}
 							}
 							if(!operatorData)
-								word.throwError("syntax", `cannot use operator in that pattern got pattern: \`${
+								word.throwError("local syntax", `cannot use operator in that pattern got pattern: \`${
 										!!(possibleAfix&OperatorData.AfixType.operatorWithLeftArg)?words[i-1]:""//"A": ""
 									} ${word} ${
 										!!(possibleAfix&OperatorData.AfixType.operatorWithRightArg)?words[i+1]:""//"B": ""
@@ -639,9 +646,11 @@ export function parseIntoOperatorSyntaxTree_function(
 							if(isExpExcluded(i,false))break;
 							if(handleBracketAfix(exps,i))continue;
 							if(exp.wordSymbol.type != SyntaxTree.type.operator)continue;
-							if(
-								Expression.AfixType.prefix != exp.afix && !(Expression.AfixType.infix == exp.afix && exp.operatorData.prefixIgnorePreceedence)//TODO:add prefixLike
-							)continue;
+							const is_operatorIgnoresProceendence = //TODO:add prefixLike
+								Expression.AfixType.prefix == exp.afix && !exp.operatorData.prefixDontIgnorePreceedence||//TODO: add prefixDontIgnorePreceedence as a thing
+								Expression.AfixType.infix == exp.afix && exp.operatorData.prefixIgnorePreceedence
+							;
+							if(!is_operatorIgnoresProceendence)continue;
 							if(exp.args[1])continue;
 							function tryGetNewAddableArg():Result<Expression,Throw>{//may return an argument that can be pushed to the parent expression's exp.args
 								let argExp = exps[i+1];
@@ -717,8 +726,8 @@ export function parseIntoOperatorSyntaxTree_function(
 								}
 							}
 							else if(exp.wordSymbol.word == "#" && !(//allows `#+b`--> `{#} + {b}` instead of `#{+b}` 
-								exps[i+1].wordSymbol.type == SyntaxTree.type.label||
-								["$","$$"].includes(exps[i+1].wordSymbol.word)
+								exps[i+1]?.wordSymbol?.type == SyntaxTree.type.label||
+								["$","$$"].includes(exps[i+1]?.wordSymbol?.word)
 							))continue;
 							else{
 								collectIntoTree(i+1,exp.operatorData.proceedence[1],exps,exp.wordSymbol.subtype == SyntaxTree.subtype.typeAnnotation,isParameter);
@@ -788,6 +797,11 @@ export function parseIntoOperatorSyntaxTree_function(
 												addArg();
 												return;
 											}
+											if(//handle `# #` as 2 separate things
+												
+												argExp.wordSymbol.subtype == SyntaxTree.subtype.autoParameter &&
+												(j == 1 && selfExp.afix == Expression.AfixType.prefix)
+											)return;
 											if(
 												selfExp.wordSymbol.subtype == SyntaxTree.subtype.declaration//TODO
 												|| (j == 1 && selfExp.afix == Expression.AfixType.prefix)//allow for '1+if a => 0'
@@ -844,7 +858,7 @@ export function parseIntoOperatorSyntaxTree_function(
 				}
 			}
 			if(exps.length > 1){
-				if(1)silentError("double expression",null,e=>Error(e));
+				if(settings.IS_ALLOW_MULTI_EXPRESSIONS)silentError("double expression",null,e=>Error(e));
 				else {
 					if(1)console.error(printTree(exps));
 					let adjacentSides:Expression[2] = [exps[0],exps[1]].map((v,i)=>{

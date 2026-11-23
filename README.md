@@ -1,4 +1,4 @@
-# Elis(WIP name) aka LessScript
+# LessScript(WIP name aka Elis)
 
 For short code that is writen once and never read.
 
@@ -12,7 +12,7 @@ e.g. JavaScript
 `function add(firstNumberToSum,secondNumberToSum){return firstNumberToSum + secondNumberToSum}`
 
 
-In Elis we can use parameters without having to declare them first.
+In LessScript we can use parameters without having to declare them first.
 
 `add : \ #firstNumberToSum + #secondNumberToSum`
 
@@ -38,10 +38,11 @@ log,"Hello world"
 
 ## Declarations
 
-Elis uses `:` for declarations
+LessScript uses `name:value` for declaring variables
 
 ```java
 two : 2
+two*3//6
 ```
 
 ## Block expressions
@@ -84,7 +85,7 @@ fruit[0]
 This makes the syntax more consistant with `;` for block and objects as expression separators.
 
 ## Objects
-Because `{}` is already used for blocks and grouping expressions, Elis uses '()' for objects.
+Because `{}` is already used for blocks and grouping expressions, LessScript uses '()' for objects.
 
 ```js
 cat:(
@@ -108,8 +109,9 @@ Infact they are considered no different than `()` declared objects, and so can c
 
 ```java
 mixedTupleObject:(
-	"A";"B";
+	"A";
 	p1:"C";
+	"B";
 	p2:"D";
 );
 assert mixedTupleObject.0 == "A";
@@ -147,7 +149,7 @@ assert repeatString("Hello!") == "Hello!Hello!";
 
 There are only 2 hard problems in computer science, cashe invalidation and naming things.
 
-Elis is designed to reduce the latter.
+LessScript is designed to reduce the latter.
 
 If a parameter is only needed once it's name can be ommited.
 
@@ -197,15 +199,30 @@ To improve speed not operators are both prefix and postfix.
 a! === !a
 ```
 
-if there is any confusion `!` operator is postfix `a!`
+If there is any confusion `!` operator is postfix `a!`
 
 
 ## early return `?`
+
+Typing "return" is too long so use `?` instead
 
 ```java
 sumElements:\{
 	if #array! 0?;//returns default 0 if no input provided
 	array.>\#+#
+}
+```
+
+Early returns can also be used for breaking from any scope into any parent scope
+
+`?name` goes to the scope belonging to the owner of variable `name`
+
+```
+{
+	a:;
+	{
+		brea?
+	}
 }
 ```
 
