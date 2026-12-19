@@ -420,8 +420,8 @@ const fs = Deno;//require("fs");
 			}
 			class Break{
 				constructor(data={}){Object.assign(this,data);}
-				returnValue:Value;//re
-				ownerScopeObject:ObjectValue&Item<Namespace.variables>;//valueObject from namespace representing the scope to return to
+				returnValue:Value;//`bar` in `bar?foo` ;  value to be returned by
+				returnNamespace:Namespace;//`foo` in `bar?foo` ; namespace representing the scope to return to
 			}
 			class Context{
 				static ContextType = EnumSymbols("default","if","else","for","while","match","case");
@@ -765,34 +765,38 @@ const fs = Deno;//require("fs");
 									return valueRef;//BODGED
 								}],
 								["¬",()=>evalCode.statement(exp.args[0],context)],
-								["?",()=>{
+								["?",()=>{//'a?b' returns to the parent scope to 'b's scope `{a:;3?a;2} == 4`
 									let returnValue = evalCode.statement(exp.args[0],context);
 									let value_for_owner:Value = evalCode.statement(exp.args[1],context)??null;
 									value_for_owner = unwrapValue(value_for_owner);
-									let ownerScopeObject:ObjectValue;
+									let returnNamespace:Namespace;
 									if(value_for_owner instanceof PropertyRef){
-										ownerScopeObject = value_for_owner.parent;
+										const searchObject:ObjectValue = value_for_owner.parent;
 										function checkNamespace(namespace){
 											let parent:Object = match(namespace.variables,[
 												[v=>v instanceof ObjectValue,()=>namespace.variables.properties],
 												[v=>v instanceof Array,()=>namespace.variables],
 												[v=>v.constructor == Object,()=>namespace.variables],
 											]);
-											if(parent == ownerScopeObject)return namespace;
+											if(parent == searchObject)return namespace;
 											if(!!namespace.parent)return checkNamespace(namespace.parent)
 											return null;
 										}
 										let foundNamespace:Namespace|null = checkNamespace(context.namespace);
+										{//to return outside of the found namespace
+											foundNamespace = foundNamespace?.parent;//:Namespace|null
+										}
 										if(!foundNamespace){
 											exp.args[1].wordSymbol.throwError("return",`variable's owner namespace is not in the current scope. Looking for variable '${value_for_owner.name}' `,e=>Error(e))
 										}
+										returnNamespace = foundNamespace;
 									}else {
 										if(exp.args[1])
 											exp.args[1].wordSymbol.throwError("return",`Value missing parent. Expected value belonging to a parent scope. got:'${value_for_owner}'`,e=>Error(e))
 									}
 									throw new Break({
 										returnValue,
-										ownerScopeObject,
+										returnNamespace,
 									});
 								}],
 								...[//parameters
@@ -1064,7 +1068,7 @@ const fs = Deno;//require("fs");
 					]);
 				}
 				catch(error){
-					if(error instanceof Break && error.ownerScopeObject == context.namespace.variables){//break `value?scope_name`
+					if(error instanceof Break && error.returnNamespace == context.namespace){//break `value?scope_name`
 						return error.returnValue;
 					}
 					else throw error;
@@ -1354,7 +1358,7 @@ const fs = Deno;//require("fs");
 							value = evalCode.statement(foo.exp.args[1],innerContext);
 						}
 						catch(error){
-							if(error instanceof Break && error.ownerScopeObject == null){//`exp?` defaults to returning to function
+							if(error instanceof Break && (error.returnNamespace == context.namespace || error.returnNamespace == null)){//`exp?` defaults to returning to function
 								return error.returnValue;
 							}
 							else throw error;
