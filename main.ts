@@ -304,7 +304,8 @@ const fs = Deno;//require("fs");
 				Index|
 				Value_Javascript
 			;
-			type PropertyRef<isReturnable=true|false> = PropertyRef & {isReturnable};//refer to the class
+			type PropertyRef<isReturnable=true|false> = PropertyRef & {isReturnable};
+				//note: refer to the class for more info
 			type Value_Javascript = Any & (
 				Number|
 				String|
@@ -316,35 +317,46 @@ const fs = Deno;//require("fs");
 			type ArgumentObj = ObjectValue | Array&Value_Storable[] | Object&{[Any]:Value_Storable}
 			const isSearched = Symbol("searched");
 			class PropertyDataInternal{//internal class, cannot be returned by an expression
-				constructor(data={}){Object.assign(this,data);}
+				constructor(data={}){
+					this.value = data.value;delete data.value;
+					Object.assign(this,data);
+				}
 				parentValueObject?:ObjectValue;//owner of this.parent used for 'this' in function calls
-				parent:Object|Array;
-				name:Name|Index;
-				value:Option<Value>;//where: value == parent[name]
+				//where: value == parent[name]
+					parent:Object|Array;
+					name:Name|Index;
+					value:Option<Value>;//where: value == parent[name]
+				//---
 				errorWordSymbol?:WordSymbol;
 				valueExists:bool = true;//used by Namespace
 					//:false --> `a:...` can only be declared ; true --> variable already exists
 				canAssignToValueRef:bool = false;//set true by `&a`; allows `b = &a`
-				get(){//: this:Invalid ; note if it returned a ValueRef then it would always link variables ; e.g. `a:0;b:&a;b++;c:b;c++;assert a==b!=c`
+				parentIsInbuiltObject:bool = false;//used for `a.||`
+				get isAssignable(){return !this.parentIsInbuiltObject}
+				get(){//:Value & with this:Invalid ; note if it returned a ValueRef then it would always link variables ; e.g. `a:0;b:&a;b++;c:b;c++;assert a==b!=c`
 					if(this.value instanceof ValueRef)
-						return this.value.get();
-					return this.value;
+						return this.value.get();//:Value_Derefed
+					return this.value;//:Option<Value>
 				}
 				set(value:Value_Storable,isDeclaration):Value&consumes<this>{//: this:Invalid
-					if(!isDeclaration && this.parent[this.name] instanceof ValueRef && !(value instanceof ValueRef)){//allows for linked variables
-						this.parent[this.name].set(value);
+					//note: this.value can only be assigned by the set() function
+					if(this.isAssignable){
+						if(!isDeclaration && this.parent[this.name] instanceof ValueRef && !(value instanceof ValueRef)){//`a:&b;a=2;` ; allows for linked variables
+							this.parent[this.name].set(value);
+						}
+						else this.parent[this.name] = value;
 					}
-					else this.parent[this.name] = value;
 					return new this.constructor({...this,value})
 				}
 			}
 			class PropertyRef extends PropertyDataInternal{//:Value ; used in expressions
-				constructor(data={}){super();Object.assign(this,data);}
+				//note: this class is not stored in objects
+				constructor(data={}){super(data);Object.assign(this,data);}
 				isReturnable:bool = false;//`foo() = exp` ; allows returning assignable properties through functions 
 				static new(data:Option<PropertyDataInternal>):Option<PropertyRef>{
 					return data && new PropertyRef(data);
 				}
-				deref(){
+				deref(){//:PropertyRef ; (self:A)->B ; same as `{\self},` ; i.e. done returning value from function
 					if(this.isReturnable){
 						return new PropertyRef({...this,isReturnable:false});
 					}
@@ -386,7 +398,7 @@ const fs = Deno;//require("fs");
 			class ValueWrapperReturnValue extends ValueWrapper{//returned by `a>b` ; `if 3>2 #?` == 3
 				constructor(data={}){super();Object.assign(this,data);}
 				value:Value;
-				boolReturnValue:Value;
+				boolReturnValue:Value;//used for '#?'
 			}
 			class FunctionObj{
 				constructor(data={}){Object.assign(this,data);}
@@ -433,12 +445,23 @@ const fs = Deno;//require("fs");
 					return new Context({...this,namespace:new Namespace({parent:this.namespace,...namespaceData}),...data});
 				}
 				static new_root(){
+					function log_debugRaw(v){console.log(...arguments);return v}
+					Object.assign(log_debugRaw,{[JavascriptFunctionUseRawValues_symbol]:true});
+					function log_debug(v){console.log(...[...arguments].map(v=>derefValue(v)));return v}
+					Object.assign(log_debug,{[JavascriptFunctionUseRawValues_symbol]:true});
+					function log(v){console.log(...[...arguments].map(v=>derefValueFully(v)));return v}
+					Object.assign(log,{[JavascriptFunctionUseRawValues_symbol]:true});
 					return new Context({
 						namespace:new Namespace({variables:{
-							"inspect":(value,javascript_string)=>new Function("v,value",`return ${javascript_string}`)(value,value),
-							"r":Math.random,
+							"evalJS":(value,javascript_string)=>new Function("v,value",`return(${javascript_string});`)(value,value),
+							get "r"(){return Math.random()},
+							set "r"(v){},
 							"l"(v){console.log(...arguments);return v},
 							"log"(v){console.log(...arguments);return v},
+							"l_d":log_debug,
+							"log_debug":log_debug,
+							"l_r":log_debugRaw,
+							"log_debugRaw":log_debugRaw,
 							...{
 								prompt,
 								confirm,
@@ -1240,7 +1263,7 @@ const fs = Deno;//require("fs");
 				
 			},
 		};
-		function functionCall(foo:Value|PropertyRef,args:ObjectValue|Value[],self?:ObjectValue|Array|Object,hasSelf = false):Value&(Value_Assignable|Value_Returnable){
+		function functionCall(foo:Value|PropertyRef,args:ObjectValue|Value[],self?:ObjectValue|Array|Object,hasSelf = false):Value&(Value_Assignable|Value_Returnable){//`foo()`
 			assert(//args:ObjectValue|Value[]
 				args instanceof ObjectValue || 
 				args instanceof Array
@@ -1345,20 +1368,24 @@ const fs = Deno;//require("fs");
 		}
 		//get properties & keys:
 			function try_getDefaultFunction(parent:Value,name:Name,errorWordSymbol?:WordSymbol):Option<PropertyDataInternal>{//`a.=`
-				const getPropertyData = (value)=>new PropertyDataInternal({
-					parent:
-						parent instanceof PropertyRef?parent.variables:
-						parent instanceof Array?parent:
-						typeof parent == "object"?parent:
-						todo(
-							"throw an error or change parameter types in this case. Case comes up when getting properties on a number or string"
-							+"TODO: fix `[].||=2` bug. it causes assigning to an objectValue itself objectValue[\"||\"] which is a bug and may be unsafe."
-						),
-					parentValueObject:parent,
-					name,
-					value,
-					errorWordSymbol,
-				});
+				const getPropertyData = (value)=>{
+					let isMutableInbuiltProperty = true;//TODO: this should be set false for mutable inbuilt properties.
+					return new PropertyDataInternal({
+						parent:
+							parent instanceof PropertyRef?parent.variables:
+							parent instanceof Array?parent:
+							typeof parent == "object"?parent:
+							todo(
+								"throw an error or change parameter types in this case. Case comes up when getting properties on a number or string"
+								+"TODO: fix `[].||=2` bug. it causes assigning to an objectValue itself objectValue[\"||\"] which is a bug and may be unsafe."
+							),
+						parentIsInbuiltObject:isMutableInbuiltProperty,
+						parentValueObject:parent,
+						name,
+						value,
+						errorWordSymbol,
+					});
+				}
 				if(Object.hasOwn(defaultFunctions_all,name)){
 					return getPropertyData(defaultFunctions_all[name].bind(parent));
 				}
