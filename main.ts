@@ -1672,8 +1672,10 @@ function compile(text,throwError,fileName="main file"){
 		parseAST(abstractSyntaxTree);//:mutates rootPattern
 		let {value,valueInternal} = runAST(abstractSyntaxTree);
 		//assert(abstractSyntaxTree == rootPattern);
-		if(0)console.error(printTree(abstractSyntaxTree));//prints syntax tree
-		console.error(valueInternal);
+		const IS_PRINT_AST = false;
+		if(IS_PRINT_AST)console.error(printTree(abstractSyntaxTree));//prints syntax tree
+		//console.error(valueInternal);
+		console.error(value);
 		return value;
 	}
 	catch(error){
