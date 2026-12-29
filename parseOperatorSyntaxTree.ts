@@ -229,6 +229,8 @@ export function parseIntoOperatorSyntaxTree_function(
 					"!="      :{afix:OperatorData.AfixType.infix},
 					"==="     :{afix:OperatorData.AfixType.infix},
 					"!=="     :{afix:OperatorData.AfixType.infix},
+					"===="    :{afix:OperatorData.AfixType.infix},
+					"!==="    :{afix:OperatorData.AfixType.infix},
 					">="      :{afix:OperatorData.AfixType.infix},
 					"<="      :{afix:OperatorData.AfixType.infix},
 					">"       :{afix:OperatorData.AfixType.infix},
@@ -707,15 +709,25 @@ export function parseIntoOperatorSyntaxTree_function(
 										exp.wordSymbol.throwError("syntax", "function missing ':' after argument list. Alternatively missing operator between '#'s. found pattern '\\a#b#c:'.",a=>Error(a));
 									}
 									assert(args.length <= 1);
-									if(args.length == 1){
+									assert([0,1].includes(args.length));
+									const argsIsEmpty = args.length == 0;
+									if(!argsIsEmpty){
+										assert(args.length == 1)
 										exp.args[1] = args[0];//'\exp'
-										continue;
 									}
-									else{assert(args.length == 0)
+									else{
+										assert(args.length == 0)
 										args[0] = null;
 									}
+									if(exp.wordSymbol.word == "/" && exps[i+1]?.wordSymbol?.word == "\\"){//'/(...)\(...)' ; handle classes with constructor functions
+										collectIntoTree(i+1,exp.operatorData.proceedence[1],exps,isTypeSyntax,isParameter);
+										exp.args[2] = exps.splice(i+1,1)[0];
+										continue;
+									}
+									if(!argsIsEmpty)continue;
 								}
 								collectIntoTree(i1,exp.operatorData.proceedence[1],exps,isTypeSyntax,isParameter);
+								
 							}
 							else if(exp.wordSymbol.word == "£"){
 								collectIntoTree(i+1,exp.operatorData.proceedence[1],exps,false,false);
@@ -746,10 +758,6 @@ export function parseIntoOperatorSyntaxTree_function(
 									else_exp.args[1] = argExp;
 								}
 								handleDotOperatorRightSideArgument(exps,i);
-								if(exp.wordSymbol.word == "/" && exps[i+1]?.wordSymbol?.word == "\\"){//'/(...)\(...)' ; handle classes with constructor functions
-									collectIntoTree(i+1,exp.operatorData.proceedence[1],exps,isTypeSyntax,isParameter);
-									exp.args[2] = exps.splice(i+1,1)[0];
-								}
 								//note: do not `break;` here, the call to `collectIntoTree()` does not cover all `exps` ; consider removing this comment if 'collectIntoTree' was removed from this for loop
 							}
 						}

@@ -1,4 +1,4 @@
-const words_regex = /\/\*[\s\S]*?\*\/|\/\/.*|[rf]?(?:r(#+)"[\s\S]*?"\1|"(?:\\u....|\\x..|\\.|[^"\n])*?")|[@$#]\*|(?:\?&|&\?|\|\?|\?!)|[|:]>|<[|:]|>:|::?|\\|(?:!<|!>)|=>|->|[!=]==|[><!=]=?|>{1,3}|<{1,2}|%%%|([+\-*%&|^~])\2?|#(?:\.\.|[#@?/\\])|\${1,2}|[¬\\]|\s+|[\(\[\{]|[\)\]\}]|\b(?:(?:\d|[1-9][_\d]*)(?:\.[_\d]+)?|0[box][_\dA-Fa-f]+(?:\.[_\dA-Fa-f]+)?)\b|!!!|\.\.\.|\.\.=?|\.|\b\w+\b|\S/g;//TODO: add back '#.'
+const words_regex = /\/\*[\s\S]*?\*\/|\/\/.*|[rf]?(?:r(#+)"[\s\S]*?"\1|"(?:\\u....|\\x..|\\.|[^"\n])*?")|[@$#]\*|(?:\?&|&\?|\|\?|\?!)|!!!|\.\.\.|\?\?\?|[|:]>|<[|:]|>:|::?|\\|(?:!<|!>)|=>|->|[!=]={1,3}|[><!=]=?|>{1,3}|<{1,2}|%%%|([+\-*%&|^~])\2?|#(?:\.\.|[#@?/\\])|\${1,2}|[¬\\]|\s+|[\(\[\{]|[\)\]\}]|\b(?:(?:\d|[1-9][_\d]*)(?:\.[_\d]+)?|0[box][_\dA-Fa-f]+(?:\.[_\dA-Fa-f]+)?)\b|\.\.=?|\.|\b\w+\b|\S/g;//TODO: add back '#.'
 	//note: float numbers are handed during syntax parting to allow for '3.<' aswell as '3.2'
 	//TODO:handle format strings: need to combine words together when a format string is encountered
 		//currently cannot embed format strings in other format strings
@@ -112,6 +112,7 @@ export function tokeniser_module_method(Public_Object){
 				//errorData;
 			throwError(...args){this.errorData.throwError(...args)}
 			static ErrorData = class ErrorData{
+				static ErrorTypeTodo = Symbol("todo error type");
 				file;//:SourceFile
 				line;//:Number ; counts from 1
 				column;//:Number ; counts from 1
@@ -119,7 +120,12 @@ export function tokeniser_module_method(Public_Object){
 				word;
 				static throwError;//is message=>throw Error(message)
 				getErrorMsg(errorType,errorMessage,stack=undefined){
-					return " ERROR:\n"
+					if(errorType == WordSymbol.ErrorData.ErrorTypeTodo) return "TODO:\n"
+						+ this.display_location() + "\n"
+						// " ".repeat(lineLen)+" |\n"
+						+ this.display_markWordInLine(" todo") + "\n"
+					;
+					else return " ERROR:\n"
 						+ this.display_location() + "\n"
 						// " ".repeat(lineLen)+" |\n"
 						+ this.display_markWordInLine(" " + errorType + " error") + "\n"
@@ -250,7 +256,7 @@ export function tokeniser_module_method(Public_Object){
 									word.match(/^null$/) ? {type:SyntaxTree.type.value,subtype:SyntaxTree.subtype.null,afix:SyntaxTree.AfixType.nofix} :
 									//word.match(/^undefined$/) ? {type:SyntaxTree.type.value,subtype:SyntaxTree.subtype.undefined,afix:SyntaxTree.AfixType.nofix} :
 									word.match(/^(?:%%%|([+\-*%&|^~])\1?|>{1,3}|<{1,2}|[!\/<>])$/) ? {type:SyntaxTree.type.operator} ://numerical operators
-									word.match(/^([!<>]=?|[!=]?==)$/) ? {type:SyntaxTree.type.operator} :
+									word.match(/^([!<>]=?|[!=]?==|[!=]===)$/) ? {type:SyntaxTree.type.operator} :
 									word.match(/^(?:\?&|[&|]\?)$/) ? {type:SyntaxTree.type.operator,subtype:SyntaxTree.subtype.ternary} ://ternary operators
 									word.match(/^(?:=>|->)$/) ? {type:SyntaxTree.type.operator} :
 									word.match(/=$/) ? {type:SyntaxTree.type.operator,subtype:SyntaxTree.subtype.assignment} ://e.g. '=' '+='
@@ -274,7 +280,7 @@ export function tokeniser_module_method(Public_Object){
 									word.match(/^#(?:\.\.|[#@!?/\\])?$/) ? {type:SyntaxTree.type.operator,subtype:SyntaxTree.subtype.autoParameter,afix:SyntaxTree.AfixType.nofix} ://'#' or '##' or '#@' in: '#name' '##'
 									word.match(/^\$$/) ? {type:SyntaxTree.type.operator} ://'$type' '$key'
 									word.match(/^[$@*]\*$/) ? {type:SyntaxTree.type.operator,afix:SyntaxTree.AfixType.prefix}://'@*' in '@* = (a=1,b=2,c=3)'
-									word.match(/^\.\.\.$/) ? {type:SyntaxTree.type.operator} :
+									word.match(/^\.\.\.|!!!|\?\?\?$/) ? {type:SyntaxTree.type.operator} :
 									word.match(/^(?:if|while|match|for)$/) ? {type:SyntaxTree.type.operator,subtype:SyntaxTree.subtype.statement,subtype2:SyntaxTree.subtype2.operatorAllowsDoubleExp} :
 									word.match(/^(?:break|continue|return|catch|assert|as|is)$/) ? {type:SyntaxTree.type.operator} :
 									word.match(/^(?:mod)$/) ? {type:SyntaxTree.type.operator} :

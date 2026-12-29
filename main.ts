@@ -1,3 +1,4 @@
+const IS_PRINT_AST = false;//prints syntax tree after running code
 //TODO: work on 1634 `function getDeclarationFromAutoparameter` ; implementing '##' '#@' '#?' get parameters for '\', 'if', 'else' etc..
 	//1263 build type class for the language's type system
 //name suggetions: quad`.qd` (the Quick Unreadable And Dirty programming language), `.cr` Crunch
@@ -397,8 +398,8 @@ const fs = Deno;//require("fs");
 			}
 			class ValueWrapperReturnValue extends ValueWrapper{//returned by `a>b` ; `if 3>2 #?` == 3
 				constructor(data={}){super();Object.assign(this,data);}
-				value:Value;
-				boolReturnValue:Value;//used for '#?'
+				value:Value;//actual value of the expression
+				boolReturnValue:Value;//extra value ; used for '#?'
 			}
 			class FunctionObj{
 				constructor(data={}){Object.assign(this,data);}
@@ -449,15 +450,19 @@ const fs = Deno;//require("fs");
 					Object.assign(log_debugRaw,{[JavascriptFunctionUseRawValues_symbol]:true});
 					function log_debug(v){console.log(...[...arguments].map(v=>derefValue(v)));return v}
 					Object.assign(log_debug,{[JavascriptFunctionUseRawValues_symbol]:true});
-					function log(v){console.log(...[...arguments].map(v=>derefValueFully(v)));return v}
+					function log_inlinable(v){console.log(...[...arguments].map(v=>derefValueFully(v)));return v}
+					Object.assign(log_inlinable,{[JavascriptFunctionUseRawValues_symbol]:true});
+					function log(v){//simple log, turning any internal objects into JS ones for readable logs
+						console.log(...[...arguments].map(v=>derefValueFully(toJSDataObject(v))));return v
+					}
 					Object.assign(log,{[JavascriptFunctionUseRawValues_symbol]:true});
 					return new Context({
 						namespace:new Namespace({variables:{
 							"evalJS":(value,javascript_string)=>new Function("v,value",`return(${javascript_string});`)(value,value),
 							get "r"(){return Math.random()},
 							set "r"(v){},
-							"l"(v){console.log(...arguments);return v},
-							"log"(v){console.log(...arguments);return v},
+							"l":log,//(v){log(...arguments);return v},
+							"log":log,//(v){log(...arguments);return v},
 							"l_d":log_debug,
 							"log_debug":log_debug,
 							"l_r":log_debugRaw,
@@ -512,6 +517,19 @@ const fs = Deno;//require("fs");
 				toJS(){
 					return this.isArrayType?this.toJSArray():this.toJSObject();
 				}
+				toJSDataObject(){//:converts object tree into owned normal javascript objects ; existing JS objects will remain the same
+					if(this[toJSDataObject.isSearched])return RecursiveObjectSymbol;
+					this[toJSDataObject.isSearched] = true;
+					let array = this.array.map(v=>toJSDataObject(v));
+					let properties = {};
+					for(let i in this.properties){
+						if(!Object.hasOwn(this.properties,i))continue;
+						properties[i] = toJSDataObject(this.properties[i]);
+					}
+					let newDataObj = this.isArrayType?Object.assign(array,properties):{...properties,...array};
+					delete this[toJSDataObject.isSearched];
+					return newDataObj;
+				}
 				toJSObject():&Object{
 					return this.properties;
 				}
@@ -565,6 +583,30 @@ const fs = Deno;//require("fs");
 			class ModuleObj{
 				privateSymbolMap:Map<String,Symbol>;
 			}
+			class PlaceHolderValue extends ObjectValue{//`...` returns itself for any operation
+				constructor(){//BODGED: should really remove the 'extends ObjectValue' instead and remove this constructor
+					super({});
+					delete this.properties;
+					delete this.array;
+					delete this.prototypes;
+					delete this.class;
+				}
+				get properties(){assert.impossibleCase("should not be treated as an objectValue")}
+				//note: if any type errors can add 'extends ObjectValue' to fix them.
+				//TODO: check and 
+			}
+			class Interval{
+				constructor(data={}){Object.assign(this,data)}
+				start;//:int
+				end;//:int|Infinity ; Infinity for everything else `a..` --> ``
+				includeLastItem;//:bool ; false --> `a..b`, true --> `a..=b`
+			}
+			function toJSDataObject(value:ObjectValue|ValueRef|Any){//:Object, without any ValueObjects
+				value = derefValueFully(value);//for derefing ValueRef
+				assert(!(value instanceof ValueRef));
+				return value instanceof ObjectValue?value.toJSDataObject():value;
+			}
+			toJSDataObject.isSearched = Symbol("searched by toJSDataObject");
 		//----
 		const AllPrivateSymbols = Symbol("a.$*");
 		const AllSymbols = Symbol("a.*");
@@ -572,6 +614,7 @@ const fs = Deno;//require("fs");
 		const ObjectAsSymbol = Symbol("$obj");
 		const InvalidValueSymbolError = Symbol("syntax error invalid");
 		const JavascriptFunctionUseRawValues_symbol = Symbol("use Value");
+		const RecursiveObjectSymbol = Symbol("[Circular]");
 		const compilerOnlySymbols = [isSearched,ObjectAsSymbol];//symbols that can both be {added to variables} and {that should not be accessable by the language user}
 		const ErrorSettings = {
 			allowPropertyOfUndefined:true,
@@ -620,7 +663,7 @@ const fs = Deno;//require("fs");
 											if(":=".includes(firstStatement.args[1]?.wordSymbol?.word)){
 												lastStatementToEval = firstStatement.args[1];
 											}
-											evalCode.declareVariables_OBSILETE(firstStatement.args[1],undefined,innerContext);
+											evalCode.declareVariables(firstStatement.args[1],undefined,innerContext);
 										}],
 										["=",()=>{
 											lastStatementToEval = firstStatement;
@@ -649,7 +692,7 @@ const fs = Deno;//require("fs");
 										if(bracket_exp.wordSymbol.word=="["&&exp.wordSymbol.word==":"){
 											let property:Value = value;
 											let valueRef = ValueRef.fromValue(property);
-											assignToValue(property,valueRef,exp);
+											assignToValue(property,valueRef,exp.wordSymbol);
 											valueToPush = valueRef;
 										}
 										else{
@@ -671,11 +714,17 @@ const fs = Deno;//require("fs");
 						])],
 						[SyntaxTree.type.operator,()=>{
 							const args = exp.args;
-							const [x,y] = args;//for numeric operators
+							const [x,y] = args;//:[x:Expression,y:Expression] ; for numeric operators
 							function numericOperator(foo:(x:Value_Derefed,y:Value_Derefed)=>Value_Derefed):Value_Derefed{
+								const xValue = derefValueFully(evalCode.statement(x,context));//:
+								const yValue = derefValueFully(evalCode.statement(y,context));//:
+								if(xValue instanceof PlaceHolderValue || yValue instanceof PlaceHolderValue){
+									//assume: `foo(...,y)` == `foo(x,...)` == `foo(...,...)` == `...` foo combines x and y 
+									return new PlaceHolderValue;
+								}
 								return foo(
-									derefValueFully(evalCode.statement(x,context)),
-									derefValueFully(evalCode.statement(y,context)),
+									xValue,
+									yValue,
 								);
 							}
 							let get_x = ()=>evalCode.statement(exp.args[0],context);
@@ -689,7 +738,7 @@ const fs = Deno;//require("fs");
 								["\\",()=>new FunctionObj({exp,context})],//function `\exp`
 								[word=>word=="/"&&exp.afix == Expression.AfixType.prefix,()=>new ClassObj({exp,context})],//class `/exp`
 								[":",()=>{
-									let value = evalCode.declareVariables_OBSILETE(exp.args[0],exp.args[1],context);
+									let value = evalCode.declareVariables(exp.args[0],evalCode.statement(exp.args[1],context),context);
 									return value;
 								}],
 								["=",()=>{
@@ -697,7 +746,7 @@ const fs = Deno;//require("fs");
 									if(exp.wordSymbol.subWord){//`a+=b`
 										todo("handle pattern 'a+=b'");
 									}
-									let assignedValues = evalCode.assignVariables(exp.args[0],assignValue,context);
+									let assignedValues = evalCode.assignVariables(exp.args[0],assignValue,context,exp.args[1].wordSymbol);
 									return assignedValues;
 								}],
 								["::",()=>{
@@ -744,11 +793,21 @@ const fs = Deno;//require("fs");
 									}],
 								],
 								[["$$","$"],()=>evalCode.getName(exp,context)],
-								["£",()=>{//`a£b` --> `a`
+								["...",()=>new PlaceHolderValue],//place holder value. can be used to return values in placeholder code. evolved from macro `todo!()` in Rust.
+								["!!!",()=>exp.wordSymbol.throwError(WordSymbol.ErrorData.ErrorTypeTodo,"TODO",e=>Error(e))],//place holder that throws an error
+								["???",()=>todo("add `???` for silent errors.")],///loggable placeholder error ; gets the module and add this as a unique error object. increments number with repeated evaluations.
+								["£",()=>{//`a£b` --> `a` ; runs `b` without returning it as a value
 									const isReverseOrder = exp.isReverseOrder;
 									const evaluationOrder:Expression[2] = isReverseOrder?[exp.args[1],exp.args[0]]:exp.args;
 									const values = evaluationOrder.map(arg_exp=>evalCode.statement(arg_exp,context));
 									return isReverseOrder?values[1]:values[0];
+								}],
+								[word=>word == ".." && !exp.args[0],()=>{//`..a` spread operator
+									todo("spread operator. allow spread in `{...}` scopes")
+								}],
+								[word=>word == ".." && !!exp.args[1],()=>{//interval `a..b` or `a..=b`
+									todo("intervals")
+									Interval
 								}],
 								[word=>word == "&" && exp.afix == Expression.AfixType.postfix,()=>{//'a&' reference
 									let value:Value = evalCode.statement(exp.args[0]??exp.args[1],context);
@@ -870,11 +929,15 @@ const fs = Deno;//require("fs");
 									}],
 									[//comparisons ; `a==b==c` --> `{a==b} && {b==c}`
 										word=>exp.afix == Expression.AfixType.infix &&
-										word.match(/^(?:[<>]=?|[!=]==?)$/),
+										word.match(/^(?:[<>]=?|[!=]={1,3})$/),
 										()=>{
 											function equality(x:Value_Derefed,y:Value_Derefed){//`a==b`
 												if(x == y)return true;
 												if(!(x instanceof Object && y instanceof Object))return false;
+												handlePlaceHolders:{
+													if(x instanceof PlaceHolderValue && y instanceof PlaceHolderValue)return true;
+													else if (x instanceof PlaceHolderValue || y instanceof PlaceHolderValue)return false;//if x xor y are placeholders
+												}
 												if(x[isSearched]||y[isSearched])return false;
 												x[isSearched] = true;
 												y[isSearched] = true;
@@ -911,16 +974,48 @@ const fs = Deno;//require("fs");
 												delete y[isSearched];
 												return bool ?? false;
 											};
-											function handleComparisonChain(exp):{value:Value&bool,args:Value[2],isSingleArg:bool}{
+											function referenceEquality(x:Value,y:Value,operator:"===="|"!==="){//checks for same reference
+												let x_derefed:Value_Unwraped = unwrapValue(x);
+												let y_derefed:Value_Unwraped = unwrapValue(y);
+												let value:bool;//bool for: "are references to the same mutable space?"
+												get_value:{
+													if(!(//if x or y not a reference then they cannot be the same reference
+														(x_derefed instanceof PropertyRef || x_derefed instanceof ValueRef)&&
+														(y_derefed instanceof PropertyRef || y_derefed instanceof ValueRef)
+													)){
+														value = false;
+														break get_value;
+													}
+													if(x_derefed == y_derefed){
+														value = true;
+														break get_value;
+													}
+													loga(x_derefed)
+													let x_storable = derefValueToStorable(x_derefed);
+													let y_storable = derefValueToStorable(y_derefed);
+													if(!(x_storable instanceof ValueRef && y_storable instanceof ValueRef)){
+														value = false;
+														break get_value;
+													}
+													value = x_storable == y_storable;
+													break get_value;
+												}
+												if(operator == "!===")value = !value;
+												return {value,args:[x,y]};
+											}
+											function handleComparisonChain(exp:Expression):{value:Value&bool,args:Value[2],isSingleArg:bool}{
 												if(exp.afix == Expression.AfixType.infix && exp.wordSymbol.word.match(/[<>]=?|[!=]==?/)){
+													const isReferenceEquality = exp.wordSymbol.word.match(/[!=]===/);
 													const foo:(x,y)=>bool = 
 														exp.wordSymbol.word == "=="?equality:
 														exp.wordSymbol.word == "!="?(x,y)=>!equality(x,y):
+														isReferenceEquality?null:
 														new Function("x,y",`return x ${exp.wordSymbol.word} y`)
 													;
-													let arg0 = handleComparisonChain(exp.args[0]);
+													let arg0:Value[2] = handleComparisonChain(exp.args[0]);
 													if(!arg0.isSingleArg && !arg0.value)return arg0;//implements `&&` ; `a>b>c` --> `a>b&&b>c`
-													let arg1 = handleComparisonChain(exp.args[1]);
+													let arg1:Value[2] = handleComparisonChain(exp.args[1]);
+													if(isReferenceEquality)return referenceEquality(arg0.args[1],arg1.args[0],exp.wordSymbol.word);
 													let args:Value_Returnable[] = [
 														derefValueFully(arg0.args[1]),
 														derefValueFully(arg1.args[0]),
@@ -947,8 +1042,8 @@ const fs = Deno;//require("fs");
 											let value:Number|Value_Derefed = derefValueFully(property);
 											if(typeof value != "number")value = 0;
 											return match(afix,[
-												[Expression.AfixType.prefix,()=>{assignToValue(property,value+1,exp);return +value}],//i++
-												[Expression.AfixType.postfix,()=>assignToValue(property,value+1,exp)],//++i
+												[Expression.AfixType.prefix,()=>{assignToValue(property,value+1,exp.wordSymbol);return +value}],//i++
+												[Expression.AfixType.postfix,()=>assignToValue(property,value+1,exp.wordSymbol)],//++i
 											]);
 										}
 									],
@@ -1136,10 +1231,10 @@ const fs = Deno;//require("fs");
 				destructure(parameter_exp,argument);
 				return parameters;
 			},
-			declareVariables_OBSILETE(parameter_exp:Expression,assign:Expression,context:Context):&mutate<context>{
+			declareVariables_OBSILETE(parameter_exp:Expression,assign:Expression,context:Context):&mutate<context>{//UNUSED
 				return evalCode.assignVariables_OBSILETE(parameter_exp,assign,context,true);
 			},
-			assignVariables_OBSILETE(parameter_exp:Expression|undefined,assign:Expression,context:Context,isDeclaration = false):&mutate<context>{
+			assignVariables_OBSILETE(parameter_exp:Expression|undefined,assign:Expression,context:Context,isDeclaration = false):&mutate<context>{//UNUSED
 				todo.silent("OBSILETE function: use evalCode.assignVariables(Exp,Value,...) instead of assignVariables_OBSILETE(Exp,Exp,...)");
 				return evalCode.assignVariables(parameter_exp,evalCode.statement(assign,context),context,assign,isDeclaration);
 			},
@@ -1147,6 +1242,10 @@ const fs = Deno;//require("fs");
 				return evalCode.assignVariables(parameter_exp,assign,context,errorWordSymbol_assignValue,true);
 			},
 			assignVariables(parameter_exp:Expression|undefined,assignValue:Value,context:Context,errorWordSymbol_assignValue:WordSymbol,isDeclaration?:bool=false,operator?:WordSymbol):Value & mutate<context>{
+				//note:errorWordSymbol_assignValue is optional if assignValue = undefined or otherwise garrentied to not error
+				if(errorWordSymbol_assignValue instanceof Expression){//BODGED: function should really only be given WordSymbol type
+					errorWordSymbol_assignValue = errorWordSymbol_assignValue.wordSymbol
+				}
 				function error_cannotAssignTo_Value_Derefed(){
 					parameter_exp.wordSymbol.throwError("logic",`in ${["assignment", "declaration"][!!isDeclaration]} pattern: expected name/property, found value '${parameter_exp.wordSymbol.word}'.`,e=>Error(e))
 				}
@@ -1156,7 +1255,7 @@ const fs = Deno;//require("fs");
 					type Other = Unknown;
 					//assignValue:PropertyRef|Value_Returnable
 					if(!(assignValue instanceof PropertyRef)){
-						errorWordSymbol_assignValue.wordSymbol.throwError("syntax-property",`Invalid auto ${["assignment '=a;'","declaration ':a'"][+isDeclaration]} pattern can only auto-assign values from a property.`,e=>Error(e));
+						errorWordSymbol_assignValue.throwError("syntax-property",`Invalid auto ${["assignment '=a;'","declaration ':a'"][+isDeclaration]} pattern can only auto-assign values from a property.`,e=>Error(e));
 					}
 					let propertyName = assignValue.name;
 					const value = derefValue(assignValue);
@@ -1164,33 +1263,41 @@ const fs = Deno;//require("fs");
 					else return context.namespace.assignVariable(propertyName,value);
 				}
 				assert(parameter_exp instanceof Expression);
+				const parameterIsSymbol = parameter_exp.wordSymbol.word=="$";
 				let returnValue:Value = match(parameter_exp.wordSymbol.type,[
-					[[SyntaxTree.type.value,SyntaxTree.type.label],()=>{//`a:b` or `"a":b`
-						const name:Name&String = match(parameter_exp.wordSymbol.type,[
-							[SyntaxTree.type.value,()=>
-								match(parameter_exp.wordSymbol.subtype,[
-									[SyntaxTree.subtype.formatString,()=>todo("handle strings ; allow for e.g. `'a':b;` and `a.'b'=c;`")],
-									[SyntaxTree.subtype.string,()=>parameter_exp.wordSymbol.value],
-								],()=>error_cannotAssignTo_Value_Derefed())
-							],
-							[SyntaxTree.type.label,()=>parameter_exp.wordSymbol.word],
-						]);
-						let assignValue:Value_Returnable = getValue();
-						let value:Value&Option<PropertyRef>;
-						if(isDeclaration){
-							value = context.namespace.declareVariable(name,assignValue);
+					[v=>[SyntaxTree.type.value,SyntaxTree.type.label].includes(v)||parameterIsSymbol,
+						()=>{//`a:b` or `"a":b`
+							const name:Name&(String|Symbol) = match(parameter_exp.wordSymbol.type,[//allows `$a:exp` for use in object declaration e.g. `(a:11;$B:22)`
+								[SyntaxTree.type.value,()=>
+									match(parameter_exp.wordSymbol.subtype,[
+										[SyntaxTree.subtype.formatString,()=>todo("handle strings ; allow for e.g. `'a':b;` and `a.'b'=c;`")],
+										[SyntaxTree.subtype.string,()=>parameter_exp.wordSymbol.value],
+									],()=>error_cannotAssignTo_Value_Derefed())
+								],
+								[SyntaxTree.type.label,()=>parameter_exp.wordSymbol.word],
+								[()=>parameterIsSymbol,()=>evalCode.statement(parameter_exp,context)],
+							]);
+							if(typeof name == "symbol" && !isDeclaration){
+								parameter_exp.wordSymbol.throwError("syntax","cannot directly assign to a symbol (e.g. `$a=b`). Try `.$a:b`. Can only declare symbol with `$a:b;` or assign to a property with a symbol name `bar.$a:b;`",e=>Error(e))
+							}
+							assert(typeof name == "string" || typeof name == "symbol" || name instanceof String);
+							let assignValue:Value_Returnable = getValue();
+							let value:Value&Option<PropertyRef>;
+							if(isDeclaration){
+								value = context.namespace.declareVariable(name,assignValue);
+							}
+							else value = context.namespace.assignVariable(name,assignValue);
+							return value;
 						}
-						else value = context.namespace.assignVariable(name,assignValue);
-						return value;
-					}],
+					],
 					[type=>//`foo()` or `a.b` in `a.b:c` or `foo():c`
 						type == SyntaxTree.type.bracket && parameter_exp.args[0] ||//functionCall
-						parameter_exp.wordSymbol.subtype == SyntaxTree.subtype.block||//`{...}:b`
+						parameter_exp.wordSymbol.subtype2 == SyntaxTree.subtype2.block ||//`{...}:b`
 						parameter_exp.wordSymbol.subtype2 == SyntaxTree.subtype2.dot,//`a.b:c`
 						()=>{
 							let assignValue:Value_Returnable = getValue();
 							let parameter = evalCode.statement(parameter_exp,context);
-							let value = assignToValue(parameter,assignValue,parameter_exp);
+							let value = assignToValue(parameter,assignValue,parameter_exp.wordSymbol);
 							return value
 						}
 					],
@@ -1292,7 +1399,7 @@ const fs = Deno;//require("fs");
 							[[ObjectValue],()=>args.clone()],
 							[[Array],()=>args.length == 0?new ObjectValue({class:classObj}):[...args]],
 							[[Object],()=>Object.assign(Object.create(classObj))],
-						],()=>({...args}))
+						],()=>assert.impossibleCase())//()=>({...args}))
 						let newInstance:ArgumentObj = clonedArgs;
 						let [parameters_exp,classBodyExp,constructorExp] = classObj.exp.args;
 						let parameters_exps:Expression[] = parameters_exp?.args||[];
@@ -1371,13 +1478,18 @@ const fs = Deno;//require("fs");
 			return value;
 		}
 		//get properties & keys:
+			function generate_numberInterval(value){
+
+			}
 			function try_getDefaultFunction(parent:Value,name:Name,errorWordSymbol?:WordSymbol):Option<PropertyDataInternal>{//`a.=`
+				parent = derefValueFully(parent);
 				const getPropertyData = (value)=>{
 					let isMutableInbuiltProperty = true;//TODO: this should be set false for mutable inbuilt properties.
 					return new PropertyDataInternal({
 						parent:
 							parent instanceof PropertyRef?parent.variables:
 							parent instanceof Array?parent:
+							parent instanceof PlaceHolderValue?parent:
 							typeof parent == "object"?parent:
 							todo(
 								"throw an error or change parameter types in this case. Case comes up when getting properties on a number or string"
@@ -1389,6 +1501,9 @@ const fs = Deno;//require("fs");
 						value,
 						errorWordSymbol,
 					});
+				}
+				if(parent instanceof PlaceHolderValue){
+					return getPropertyData(new PlaceHolderValue);
 				}
 				if(Object.hasOwn(defaultFunctions_all,name)){
 					return getPropertyData(defaultFunctions_all[name].bind(parent));
@@ -1423,6 +1538,7 @@ const fs = Deno;//require("fs");
 				const constructor:Class = Object.getPrototypeOf(parent).constructor;
 				assume(!(typeof parent == "object") || parent instanceof constructor);
 				return match(parent,[
+					[_=>parent instanceof PlaceHolderValue,()=>new PropertyDataInternal({parent,name,value:new PlaceHolderValue,valueExists:true})],
 					[_=>parent instanceof ObjectValue,()=>{
 						if(parent[isSearched])return null;//prevent infinite loops, from recursive prototype chains
 						parent[isSearched] = true;
@@ -1489,7 +1605,9 @@ const fs = Deno;//require("fs");
 					[_=>
 						parent instanceof FunctionObj ||
 						parent instanceof ClassObj ||
-						parent instanceof ModuleObj
+						parent instanceof ModuleObj ||
+						parent instanceof Interval
+						//parent instanceof Iterator ||
 					,()=>todo("handle getting/setting properties to functions")],
 				],()=>{
 					let propertyData = new PropertyDataInternal({parent,name,value:parent[name],valueExists:Object.hasOwn(parent,name)});
@@ -1509,10 +1627,12 @@ const fs = Deno;//require("fs");
 			}
 			function getAsArray(value:Value):Option<Array>{
 				if(value instanceof Array)return value;
+				if(value instanceof PlaceHolderValue)return [];
 				if(value instanceof ObjectValue)return value.array;
 			}
 			function valueToPropertiesObject(value:Value):Option<Object>{
 				if(value instanceof ObjectValue)return value.properties;
+				if(value instanceof PlaceHolderValue)return {};
 				if(value instanceof Object)return value;
 				return null;
 			}
@@ -1533,9 +1653,9 @@ const fs = Deno;//require("fs");
 			}
 			function assignToValue(parameter:Value_Unwraped|Value,assign:Value,errorWordSymbol?:WordSymbol):Value_Unwraped{
 				assign = derefValue(assign);
-				parameter = unwrapValue(parameter);
-				function error_cannotAssignTo_Value_Derefed(parameter_exp,parameter){
-					parameter_exp.wordSymbol.throwError("type",`can only assign to variable, property, or value reference. found '${parameter}'.`,e=>Error(e))
+				parameter = unwrapValue(parameter);//:Value_Unwraped
+				function error_cannotAssignTo_Value_Derefed(parameter_wordSymbol,parameter){
+					parameter_wordSymbol.throwError("type",`can only assign to variable, property, or value reference. found '${parameter}'.`,e=>Error(e))
 				}
 				return match(parameter,[
 					[v=>v instanceof PropertyRef,()=>parameter.set(assign)],
@@ -1672,7 +1792,6 @@ function compile(text,throwError,fileName="main file"){
 		parseAST(abstractSyntaxTree);//:mutates rootPattern
 		let {value,valueInternal} = runAST(abstractSyntaxTree);
 		//assert(abstractSyntaxTree == rootPattern);
-		const IS_PRINT_AST = false;
 		if(IS_PRINT_AST)console.error(printTree(abstractSyntaxTree));//prints syntax tree
 		//console.error(valueInternal);
 		console.error(value);
