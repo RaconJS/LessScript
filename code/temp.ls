@@ -15,9 +15,10 @@ assert ... !== ...;
 	c:a;
 	assert a==b==c;
 	assert a===b===c;
-	//TODO: fix bug in derefValue not returning ValueRef when inside a PropertyRef/InternalPropertyRef
-	//assert a====b;
-	assert b====c;
+	assert a====b!===c;
 	b=b+2;
 	assert a==b!=c;
+	assert a===b!==c;
+	assert a====b!===c;
+	//a+=2
 }

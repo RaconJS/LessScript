@@ -293,7 +293,7 @@ const fs = Deno;//require("fs");
 			;
 			type Value_Returnable =//can pass through functions ; is derefed when storing or 
 				PropertyRef<isReturnable<true>>|
-				Value_Storable
+				Value_Storable//\a&
 			;
 			type Value_Storable =
 				ValueRef|
@@ -338,6 +338,9 @@ const fs = Deno;//require("fs");
 					if(this.value instanceof ValueRef)
 						return this.value.get();//:Value_Derefed
 					return this.value;//:Option<Value>
+				}
+				get_includeValueRef():Value|ValueRef{
+					return this.value;
 				}
 				set(value:Value_Storable,isDeclaration):Value&consumes<this>{//: this:Invalid
 					//note: this.value can only be assigned by the set() function
@@ -974,7 +977,7 @@ const fs = Deno;//require("fs");
 												delete y[isSearched];
 												return bool ?? false;
 											};
-											function referenceEquality(x:Value,y:Value,operator:"===="|"!==="){//checks for same reference
+											function referenceEquality(x:Value,y:Value,operator:"===="|"!==="){//`a====b` ; checks for same reference
 												let x_derefed:Value_Unwraped = unwrapValue(x);
 												let y_derefed:Value_Unwraped = unwrapValue(y);
 												let value:bool;//bool for: "are references to the same mutable space?"
@@ -990,9 +993,8 @@ const fs = Deno;//require("fs");
 														value = true;
 														break get_value;
 													}
-													loga(x_derefed)
-													let x_storable = derefValueToStorable(x_derefed);
-													let y_storable = derefValueToStorable(y_derefed);
+													let x_storable = x_derefed instanceof PropertyRef?x_derefed.get_includeValueRef():x_derefed;
+													let y_storable = y_derefed instanceof PropertyRef?y_derefed.get_includeValueRef():y_derefed;
 													if(!(x_storable instanceof ValueRef && y_storable instanceof ValueRef)){
 														value = false;
 														break get_value;
@@ -1370,8 +1372,14 @@ const fs = Deno;//require("fs");
 			functionArguments(exp:Expression<"|>"|"<|"|":>"|"<:"|","|"foo()">){
 				todo();
 			},
-			assignableOperator(operatorWord:WordSymbol,assignTypeWord?:WordSymbol<":"|"=">,variableExp:Expression,assignExp:Expression,context){
-				
+			assignableOperator(
+				operatorWord:WordSymbol<"+"|"-"|etc___>,
+				assignTypeWord?:WordSymbol<":"|"=">,
+				variableExp:Expression,
+				assignExp:Expression,
+				context
+			){
+				//variableExp+assignExp
 			},
 		};
 		function functionCall(foo:Value|PropertyRef,args:ObjectValue|Value[],self?:ObjectValue|Array|Object,hasSelf = false):Value&(Value_Assignable|Value_Returnable){//`foo()`
