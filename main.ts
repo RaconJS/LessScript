@@ -634,6 +634,25 @@ const fs = Deno;//require("fs");
 			allowPropertyOfUndefined:true,
 		};
 		const evalCode = {
+			javascriptFunctions:{
+				...{
+					"+"(x,y){return x+y},
+					"-"(x,y){return x-y},
+					"*"(x,y){return x*y},
+					"/"(x,y){return x/y},
+					"|"(x,y){return x|y},
+				},
+				...{
+					"~x"(x,_){return ~x},
+				},
+				...{
+					">"(x,y){return x>y},
+					"<"(x,y){return x<y},
+					">="(x,y){return x>=y},
+					"<="(x,y){return x<=y},
+				},
+				//TODO: add the rest of the functions
+			},//:{[String & ("+"|"-"|">="|etc...)]:(Value,Value)->Value} ; cashes operators so they only need to be compiled once 
 			forEach_exps(exps:Expression[],context:Context,forEachFunction?:(value)=>void):Option<Value>{//`...` in `{...}`
 				let lastValue;
 				let hasSepparator = false;
@@ -982,6 +1001,7 @@ const fs = Deno;//require("fs");
 												if(operator == "!===")value = !value;
 												return {value,args:[x,y]};
 											}
+											;
 											function handleComparisonChain(exp:Expression):{value:Value&bool,args:Value[2],isSingleArg:bool}{
 												if(exp.afix == Expression.AfixType.infix && exp.wordSymbol.word.match(/[<>]=?|[!=]==?/)){
 													const isReferenceEquality = exp.wordSymbol.word.match(/[!=]===/);
@@ -989,7 +1009,7 @@ const fs = Deno;//require("fs");
 														exp.wordSymbol.word == "=="?equality:
 														exp.wordSymbol.word == "!="?(x,y)=>!equality(x,y):
 														isReferenceEquality?null:
-														new Function("x,y",`return x ${exp.wordSymbol.word} y`)
+														evalCode.javascriptFunctions[exp.wordSymbol.word]??=new Function("x,y",`return x ${exp.wordSymbol.word} y`)
 													;
 													let arg0:Value[2] = handleComparisonChain(exp.args[0]);
 													if(!arg0.isSingleArg && !arg0.value)return arg0;//implements `&&` ; `a>b>c` --> `a>b&&b>c`
@@ -1030,14 +1050,14 @@ const fs = Deno;//require("fs");
 										word=>exp.afix == Expression.AfixType.prefix &&
 										word.match(/^[+\-~!]$/),
 										()=>numericOperator(x,y,
-											new Function("_,x",`return ${exp.wordSymbol.word} x`)
+											evalCode.javascriptFunctions[exp.wordSymbol.word+"x"]??=new Function("_,x",`return ${exp.wordSymbol.word} x`)
 										)
 									],
 									[
 										word=>exp.afix == Expression.AfixType.postfix &&
 										word.match(/^[+~!]$/),
 										()=>numericOperator(x,y,
-											new Function("x,_",`return ${exp.wordSymbol.word} x`)
+											evalCode.javascriptFunctions["x"+exp.wordSymbol.word]??=new Function("x,_",`return ${exp.wordSymbol.word} x`)
 										)
 									],
 								],//----
@@ -1373,11 +1393,14 @@ const fs = Deno;//require("fs");
 				return match(operator,[
 					["%",()=>numericOperator(xExp,yExp,(x,y)=>((x)%y+y)%y)],//positive modulo
 					["%%%",()=>numericOperator(xExp,yExp,(x,y)=>x%y)],//normal modulo; positive or negative modulo
-					["%%",()=>numericOperator(xExp,yExp,(x,y)=>!exp.args[1]?Math.log(x):Math.log2(x)/Math.log2(y))],//log `a%%b` --> `log_b(a)`
+					["%%",()=>{
+						assume(xExp&&yExp);
+						return numericOperator(xExp,yExp,(x,y)=>Math.log2(x)/Math.log2(y));
+					}],//log `a%%b` --> `log_b(a)`
 					[
 						w=>w.match(/^[+\-&|^%\/*]$|\*\*|>{2,3}|<{2}/),
 						()=>numericOperator(xExp,yExp,
-							new Function("x,y",`return x ${operator} y`)
+							evalCode.javascriptFunctions[operator]??=new Function("x,y",`return x ${operator} y`)
 						)
 					],
 					["~",//nor `a~b` == `{a|b}`
