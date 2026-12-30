@@ -44,13 +44,19 @@ LessScript uses `name:value` for declaring variables
 two : 2
 two*3//6
 ```
+## Assertions
+
+Use the `assert` keyword to check your code is correct
+```java
+assert 1+1 == 3;//throws an error since the inner expression is false
+```
 
 ## Block expressions
 curly brackets `{...}` can be used for making block scopes
 
 ```java
 a:"Hello";
-{
+{//inner scope
 	a:"World";
 }
 assert a == "Hello";
@@ -65,7 +71,7 @@ note: everything is an expression and returns something.
 {a:"Hello";a}//"Hello"
 ```
 
-`{...}`s can also be used for grouping expressions like curved brackets
+`{...}`s can also be used for grouping expressions like curved brackets in other programming languages
 
 ```java
 {2+3} * 2//10
