@@ -85,13 +85,34 @@ Since `,` is already used for function calls array items are separated by `;` in
 
 ```java
 fruit : ["Apple"; "Banana"; "Orange"];
-fruit[0]
+fruit[0]//Apple
 ```
+
+### Optional Semi-colons
 
 This makes the syntax more consistant with `;` for block and objects as expression separators.
 
+`;`s are also optional and can be infered
+
+```java
+fruit : ["Apple" "Banana" "Orange"]
+fruit[0]//Apple
+```
+
+`;`s are only actually required if a line of code is meant 
+
+
+Newlines do not affect how `;`s are infered. Adding extra newlines will not do anything.
+
+Newlines are also entirely optional.
+
+```java
+a : 10 b : 5 c : a + b assert c == 15 log("the answer is" + c)`
+```
+However, for editing larger programs, avoiding newlines may not practical.
+
 ## Objects
-Because `{}` is already used for blocks and grouping expressions, LessScript uses '()' for objects.
+Because `{}` is already used for blocks and grouping expressions, LessScript uses `()` for objects.
 
 ```js
 cat:(
@@ -104,7 +125,7 @@ cat.legs//4
 
 ## Tuples
 
-`()` can also be used for tuples
+`()`s can also be used for tuples
 
 ```java
 tuple:("A";0;[1;2;3]);
@@ -225,9 +246,10 @@ Early returns can also be used for breaking from any scope into any parent scope
 
 ```
 {
-	a:;
 	{
-		brea?
+		breakLabel:;//can assign any value or no value
+		?breakLabel;//
+		log,"this code is skipped";
 	}
 }
 ```

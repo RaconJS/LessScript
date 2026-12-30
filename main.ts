@@ -1030,7 +1030,7 @@ const fs = Deno;//require("fs");
 										},
 									],
 									[
-										"++",
+										["++","--"],
 										()=>{
 											assert(!(!!exp.args[0] && !!exp.args[1]),"should not be infix");
 											let arg = exp.args[0] ?? exp.args[1];
@@ -1040,9 +1040,10 @@ const fs = Deno;//require("fs");
 											let property = unwrapValue(evalCode.statement(exp.args[0]||exp.args[1],context));
 											let value:Number|Value_Derefed = derefValueFully(property);
 											if(typeof value != "number")value = 0;
+											let newValue = {"++":value+1,"--":value-1}[exp.wordSymbol.word]
 											return match(afix,[
-												[Expression.AfixType.prefix,()=>{assignToValue(property,value+1,exp.wordSymbol);return +value}],//i++
-												[Expression.AfixType.postfix,()=>assignToValue(property,value+1,exp.wordSymbol)],//++i
+												[Expression.AfixType.prefix,()=>{assignToValue(property,newValue,exp.wordSymbol);return +value}],//i++
+												[Expression.AfixType.postfix,()=>assignToValue(property,newValue,exp.wordSymbol)],//++i
 											]);
 										}
 									],
@@ -1529,7 +1530,12 @@ const fs = Deno;//require("fs");
 							value = evalCode.statement(foo.exp.args[1],innerContext);
 						}
 						catch(error){
-							if(error instanceof Break && (error.returnNamespace == context.namespace || error.returnNamespace == null)){//`exp?` defaults to returning to function
+							if(error instanceof Break &&
+								(
+									error.returnNamespace == innerContext ||
+									error.returnNamespace == null
+								)
+							){//`exp?` defaults to returning to function
 								return error.returnValue;
 							}
 							else throw error;
