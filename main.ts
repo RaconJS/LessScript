@@ -756,10 +756,11 @@ const fs = Deno;//require("fs");
 									return value;
 								}],
 								["=",()=>{
-									let assignValue = evalCode.statement(exp.args[1],context);
+									let assignValue;
 									if(exp.wordSymbol.subWord){//`a+=b`
-										todo("handle pattern 'a+=b'");
+										assignValue = evalCode.assignableNumericInfixOperator(exp.args[0],exp.args[1],exp.wordSymbol.subWord,context);
 									}
+									else assignValue = evalCode.statement(exp.args[1],context);
 									let assignedValues = evalCode.assignVariables(exp.args[0],assignValue,context,exp.args[1].wordSymbol);
 									return assignedValues;
 								}],
