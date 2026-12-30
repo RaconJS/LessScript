@@ -204,6 +204,16 @@ const fs = Deno;//require("fs");
 			}
 			globalThis[i] = Math[i];//Object.assign(window,Math);
 		}
+		for(let [key,getter] of [
+			["r",(v)=>Math.random()*v],
+			["random",(v)=>Math.random()*v],
+		]){
+			Object.defineProperty(Number.prototype,key,{
+				get(){return getter(this)},
+				enumerable: false,
+				configurable: true,
+			});
+		}
 	}
 	function runAST(rootPattern:Expression[]):Expression[]{
 		const {Expression} = parseIntoOperatorSyntaxTree;
@@ -268,7 +278,8 @@ const fs = Deno;//require("fs");
 				"<"():Array{return defualtFunctionsInternal.iterate(+this,...arguments)},
 				"="():Array{return defualtFunctionsInternal.repeat(+this,...arguments)},
 				">"():Value{return defualtFunctionsInternal.reduceForNumber(+this,...arguments)},
-				"r"():Value{return Math.random()*this},
+				//"R"():Value{return Math.random()*this},
+				"%%"():Value{return Math.sqrt(this)},
 				...commonDefaultProperties,
 			};
 			const defaultFunctions_all = {};
@@ -718,7 +729,7 @@ const fs = Deno;//require("fs");
 						[SyntaxTree.type.operator,()=>{
 							const args = exp.args;
 							const [x,y] = args;//:[x:Expression,y:Expression] ; for numeric operators
-							function numericOperator(foo:(x:Value_Derefed,y:Value_Derefed)=>Value_Derefed):Value_Derefed{
+							function numericOperator(x:Expression,y:Expression,foo:(x:Value_Derefed,y:Value_Derefed)=>Value_Derefed):Value_Derefed{
 								const xValue = derefValueFully(evalCode.statement(x,context));//:
 								const yValue = derefValueFully(evalCode.statement(y,context));//:
 								if(xValue instanceof PlaceHolderValue || yValue instanceof PlaceHolderValue){
@@ -887,49 +898,14 @@ const fs = Deno;//require("fs");
 									]
 								],
 								...[//numeric and logical operators:
-									["%",()=>numericOperator((x,y)=>((x)%y+y)%y)],//positive modulo
-									["%%%",()=>numericOperator((x,y)=>x%y)],//normal modulo; positive or negative modulo
-									["%%",()=>numericOperator((x,y)=>!exp.args[1]?Math.log(x):Math.log2(x)/Math.log2(y))],//log
-									[
+									[//numeric operators
 										word=>exp.afix == Expression.AfixType.infix &&
-										word.match(/^[+\-&|^%\/*]$|\*\*|>{2,3}|<{2}/),
-										()=>numericOperator(
-											new Function("x,y",`return x ${exp.wordSymbol.word} y`)
-										)
+										word.match(/^[+\-&|^%\/*]$|%{1,3}|&&|\|\||\^\^|~~|\*\*|>{2,3}|<{2}/),
+										()=>evalCode.assignableNumericInfixOperator(x,y,exp.wordSymbol.word,context)
 									],
-									[//nor `a~b` == `{a|b}`
-										word=>exp.afix == Expression.AfixType.infix && word == "~",
-										()=>numericOperator((x,y)=>~(x|y))
+									[word=>word=="%%"&&exp.afix == Expression.AfixType.postfix,()=>//x%% --> ln(x)
+										Math.log(evalCode.statement(exp.args[1],context))
 									],
-									["~~",()=>{//logical nor
-											let x = get_x();
-											let y = get_y();
-											[
-												[true,x],//x=0
-												[y,false],//x=1
-											][!derefValueFully(x)][!derefValueFully(y)]
-											//00 1 true
-											//01 0 X
-											//10 0 Y
-											//11 0 false
-										}
-									],
-									["^^",()=>{//logical xor
-										let x = get_x();
-										let y = get_y();
-										let get_x_derefed = ()=>derefValueFully(x);
-										let get_y_derefed = ()=>derefValueFully(y);
-										let value =  !get_x_derefed()?y: !get_y_derefed()?x: false;
-										return new ValueWrapperReturnValue({value,boolReturnValue:x});
-									}],
-									["&&",()=>{//logical and
-										let x;
-										return !derefValueFully(x = get_x())?x:get_y();
-									}],
-									["||",()=>{//logical or
-										let x;
-										return derefValueFully(x = get_x())?x:get_y();
-									}],
 									[//comparisons ; `a==b==c` --> `{a==b} && {b==c}`
 										word=>exp.afix == Expression.AfixType.infix &&
 										word.match(/^(?:[<>]=?|[!=]={1,3})$/),
@@ -1052,14 +1028,14 @@ const fs = Deno;//require("fs");
 									[
 										word=>exp.afix == Expression.AfixType.prefix &&
 										word.match(/^[+\-~!]$/),
-										()=>numericOperator(
+										()=>numericOperator(x,y,
 											new Function("_,x",`return ${exp.wordSymbol.word} x`)
 										)
 									],
 									[
 										word=>exp.afix == Expression.AfixType.postfix &&
 										word.match(/^[+~!]$/),
-										()=>numericOperator(
+										()=>numericOperator(x,y,
 											new Function("x,_",`return ${exp.wordSymbol.word} x`)
 										)
 									],
@@ -1372,14 +1348,70 @@ const fs = Deno;//require("fs");
 			functionArguments(exp:Expression<"|>"|"<|"|":>"|"<:"|","|"foo()">){
 				todo();
 			},
-			assignableOperator(
-				operatorWord:WordSymbol<"+"|"-"|etc___>,
-				assignTypeWord?:WordSymbol<":"|"=">,
-				variableExp:Expression,
-				assignExp:Expression,
-				context
+			assignableNumericInfixOperator(//`a+b` and `a+=b` for operators that can also be used in `a oper= b`
+				xExp:Expression,
+				yExp:Expression,
+				operator:String & ("+"|"-"|"*"|etc___),
+				context:Context,
 			){
-				//variableExp+assignExp
+				//assume: operatorWord numeric operator
+				function numericOperator(x:Expression,y:Expression,foo:(x:Value_Derefed,y:Value_Derefed)=>Value_Derefed):Value_Derefed{
+					const xValue = derefValueFully(evalCode.statement(x,context));//:
+					const yValue = derefValueFully(evalCode.statement(y,context));//:
+					if(xValue instanceof PlaceHolderValue || yValue instanceof PlaceHolderValue){
+						//assume: `foo(...,y)` == `foo(x,...)` == `foo(...,...)` == `...` foo combines x and y 
+						return new PlaceHolderValue;
+					}
+					return foo(
+						xValue,
+						yValue,
+					);
+				}
+				const get_x = ()=>evalCode.statement(xExp,context);
+				const get_y = ()=>evalCode.statement(yExp,context);
+				return match(operator,[
+					["%",()=>numericOperator(xExp,yExp,(x,y)=>((x)%y+y)%y)],//positive modulo
+					["%%%",()=>numericOperator(xExp,yExp,(x,y)=>x%y)],//normal modulo; positive or negative modulo
+					["%%",()=>numericOperator(xExp,yExp,(x,y)=>!exp.args[1]?Math.log(x):Math.log2(x)/Math.log2(y))],//log `a%%b` --> `log_b(a)`
+					[
+						w=>w.match(/^[+\-&|^%\/*]$|\*\*|>{2,3}|<{2}/),
+						()=>numericOperator(xExp,yExp,
+							new Function("x,y",`return x ${operator} y`)
+						)
+					],
+					["~",//nor `a~b` == `{a|b}`
+						()=>numericOperator(xExp,yExp,(x,y)=>~(x|y))
+					],
+					["~~",()=>{//logical nor
+							let x = get_x();
+							let y = get_y();
+							[
+								[true,x],//x=0
+								[y,false],//x=1
+							][!derefValueFully(x)][!derefValueFully(y)]
+							//00 1 true
+							//01 0 X
+							//10 0 Y
+							//11 0 false
+						}
+					],
+					["^^",()=>{//logical xor
+						let x = get_x();
+						let y = get_y();
+						let get_x_derefed = ()=>derefValueFully(x);
+						let get_y_derefed = ()=>derefValueFully(y);
+						let value =  !get_x_derefed()?y: !get_y_derefed()?x: false;
+						return new ValueWrapperReturnValue({value,boolReturnValue:x});
+					}],
+					["&&",()=>{//logical and
+						let x:Value;
+						return !derefValueFully(x = get_x())?x:get_y();
+					}],
+					["||",()=>{//logical or
+						let x:Value;
+						return derefValueFully(x = get_x())?x:get_y();
+					}],
+				]);
 			},
 		};
 		function functionCall(foo:Value|PropertyRef,args:ObjectValue|Value[],self?:ObjectValue|Array|Object,hasSelf = false):Value&(Value_Assignable|Value_Returnable){//`foo()`
@@ -1498,6 +1530,7 @@ const fs = Deno;//require("fs");
 							parent instanceof PropertyRef?parent.variables:
 							parent instanceof Array?parent:
 							parent instanceof PlaceHolderValue?parent:
+							["number", "string"].includes(typeof parent)?parent://BODGED: unsure if this breaks something else
 							typeof parent == "object"?parent:
 							todo(
 								"throw an error or change parameter types in this case. Case comes up when getting properties on a number or string"
@@ -1778,7 +1811,8 @@ function printTree(abstractSyntaxTree):String{//a TEST function for debugging
 			;
 		}
 		return "\t".repeat(i)+(!a?a:
-			(a.wordSymbol??a+"")// name
+			(a.wordSymbol?.subWord?a.wordSymbol?.subWord+" ":"")//adding a space to show its 2 semi-separate words
+			+(a.wordSymbol??a+"")// name
 			+(a.toTree?// contence/arguments
 				(a.toTree().length>0?"\n":"")+a.toTree().map((v,j)=>forEach(v,i+1,a)).join("\n")
 				:(a.args?"\n"+a.args.map(v=>forEach(v,i+1,a)).join("\n"):"")

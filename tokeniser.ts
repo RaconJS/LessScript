@@ -93,6 +93,7 @@ export function tokeniser_module_method(Public_Object){
 			}
 			//
 			word;//:string
+			subWord;//:Option<string> ; used for `+` in `a+=b`
 			afix;//:Int & (!!left_arg * 2) + !!right_arg
 			type;//:Symbol
 			subtype;//:Symbol
